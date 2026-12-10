@@ -1,5 +1,6 @@
 (() => {
-  const LOAD_DURATION_MS = 3000;
+  const LOAD_DURATION_MS = 3000;      // total loading time
+  const MESSAGE_INTERVAL_MS = 1500;   // how long each loading message stays (was 700)
   const RECOMMENDATION_ENDPOINT = "/api/recommend";
   const NEARBY_ENDPOINT = "/api/nearby";
   const PLACES_PER_PAGE = 3;
@@ -235,12 +236,13 @@
   }
 
   function waitForLoadingScreen() {
-    let messageIndex = 0;
+    // Start at a random message so users see different ones each time
+    let messageIndex = Math.floor(Math.random() * loadingMessages.length);
     elements.loadingMessage.textContent = loadingMessages[messageIndex];
     loadingTimer = window.setInterval(() => {
       messageIndex = (messageIndex + 1) % loadingMessages.length;
       elements.loadingMessage.textContent = loadingMessages[messageIndex];
-    }, 700);
+    }, MESSAGE_INTERVAL_MS);
     return new Promise((resolve) => window.setTimeout(resolve, LOAD_DURATION_MS));
   }
 
@@ -284,6 +286,7 @@
       body: JSON.stringify({
         preferences,
         mood: elements.moodInput.value.trim(),
+        language: navigator.language || "",
         excludePreviousId: excludeId,
         candidates
       })

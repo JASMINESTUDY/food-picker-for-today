@@ -108,6 +108,7 @@ class CandidateRef(BaseModel):
 class RecommendRequest(BaseModel):
     preferences: list[str] = Field(default_factory=list, max_length=20)
     mood: str = ""
+    language: str = Field(default="", max_length=20)   # browser language, e.g. "vi-VN"
     excludePreviousId: int | str | None = None
     candidates: list[CandidateRef] = Field(min_length=1, max_length=200)
 
@@ -125,9 +126,29 @@ def health():
     return {"foods": len(FOODS), "claude": claude is not None, "places": places is not None}
 
 
-def random_fallback(candidates: list[dict], note: str) -> dict:
+# Fallback messages in the user's language (picked from the browser language).
+FALLBACK_TEXT = {
+    "zh": {"no_key": "AI 服務尚未設定，", "budget": "本月 AI 推薦額度已用完，", "error": "AI 暫時沒有回應，",
+           "tail": "先從符合條件的餐點中隨機幫你挑了「{name}」。"},
+    "en": {"no_key": "The AI service is not set up yet, ", "budget": "This month's AI budget is used up, ",
+           "error": "The AI is not responding right now, ", "tail": "so here is a random pick that matches your filters: {name}."},
+    "vi": {"no_key": "Dịch vụ AI chưa được cài đặt, ", "budget": "Đã hết ngân sách AI của tháng này, ",
+           "error": "AI tạm thời chưa phản hồi, ", "tail": "nên mình chọn ngẫu nhiên một món hợp với lựa chọn của bạn: {name}."},
+    "ja": {"no_key": "AI サービスがまだ設定されていないため、", "budget": "今月の AI 利用枠を使い切ったため、",
+           "error": "AI が一時的に応答しないため、", "tail": "条件に合う料理からランダムに「{name}」を選びました。"},
+}
+
+
+def fallback_language(language: str) -> str:
+    code = language.lower()[:2]
+    return code if code in FALLBACK_TEXT else "zh"
+
+
+def random_fallback(candidates: list[dict], reason_key: str, language: str) -> dict:
+    text = FALLBACK_TEXT[fallback_language(language)]
     food = random.choice(candidates)
-    return {"recommendation": {"foodId": food["id"], "reason": f"{note}先從符合條件的餐點中隨機幫你挑了「{food['name']}」。"}, "source": "fallback"}
+    reason = text[reason_key] + text["tail"].format(name=food["name"])
+    return {"recommendation": {"foodId": food["id"], "reason": reason}, "source": "fallback"}
 
 
 @app.post("/api/recommend")
@@ -149,15 +170,15 @@ def recommend(body: RecommendRequest, request: Request):
     previous_name = FOODS[exclude_id]["name"] if exclude_id in FOODS else None
 
     if claude is None:
-        return random_fallback(candidates, "AI 服務尚未設定，")
+        return random_fallback(candidates, "no_key", body.language)
     if not usage.claude_budget_left(CLAUDE_MONTHLY_BUDGET_USD):
-        return random_fallback(candidates, "本月 AI 推薦額度已用完，")
+        return random_fallback(candidates, "budget", body.language)
 
     try:
-        food_id, reason, cost = claude.recommend(candidates, preferences, mood, previous_name)
+        food_id, reason, cost = claude.recommend(candidates, preferences, mood, previous_name, body.language)
     except ClaudeError as error:
         logger.warning("Claude failed, using random fallback: %s", error)
-        return random_fallback(candidates, "AI 暫時沒有回應，")
+        return random_fallback(candidates, "error", body.language)
 
     usage.add_claude_cost(cost)
     logger.info("Claude picked %s (cost $%.5f)", FOODS[food_id]["name"], cost)
